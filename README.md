@@ -1,70 +1,50 @@
-# Getting Started with Create React App
+# GameDevFinder
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A local React prototype for finding game-development collaborators. Browse fictional developer portfolios, pass or send a project pitch, and reveal contact details when a request is accepted.
 
-## Available Scripts
+## Run locally
 
-In the project directory, you can run:
+Requirements: Node.js 18 or newer and npm. This workspace already includes dependencies.
 
-### `npm start`
+```sh
+npm install
+npm start
+```
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Open the local URL printed by Create React App, normally http://localhost:3000. The project retains its existing React / Create React App setup.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Explore the demo
 
-### `npm test`
+- **Discover:** Browse 16 fictional developers. Use the buttons or drag a card horizontally (touch and mouse supported). A right swipe opens a required pitch; cancelling leaves the developer in the deck. Vertical gestures scroll the page.
+- **Filters:** Combine developer roles, engines, and genres the developer wants to make. Choices within a group use OR; different groups use AND. Filters are in a sidebar on desktop and a drawer on smaller screens.
+- **Requests:** Received requests can be accepted or declined. Accepting moves a developer to Connections and reveals example email, Discord, and portfolio details. Sent requests stay pending; there are no simulated automatic replies. One pending or decided request per developer is allowed until the demo is reset.
+- **My Profile:** Edit your skills, availability, interests, contacts, and portfolio. Past and future game types are independent. Project edits are drafts until **Save profile** is selected. Profiles with no completed projects are welcome.
+- **Game catalog:** 150 predefined choices across genres/subgenres, gameplay/player modes, visual styles, perspectives, and platforms. The searchable picker supports common aliases, categories, removable selections, and Apply/Cancel.
+- **Reset demo:** Available in desktop navigation and mobile bottom navigation. Confirmation restores the original fictional profiles, requests, filters, and passes.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+This is a single-browser prototype. There are no accounts, backend, real invitations, messages, uploads, or payments. All people, games, and contact details are fictional; contact URLs use `example.com`. Incoming requests and an accepted connection are seeded so the complete flow can be explored.
 
-### `npm run build`
+Profile edits, decisions, requests, and filters persist under the versioned local-storage key `gamedevfinder:v1`. Invalid saves restore a fresh demo with a notice. When storage is blocked or full, the app remains usable for the current session and displays a warning. Contact visibility is a demo UI rule, not server-side access control.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+Illustrated project landscapes and icons are bundled SVG components. Google Fonts provides optional typography; system fonts work if offline. Dialogs support keyboard focus trapping/restoration and Escape, and animations honor reduced-motion preferences.
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## Checks
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+```sh
+npm test -- --watchAll=false --runInBand
+npm run build
+node tools/browser-check.cjs
+```
 
-### `npm run eject`
+The automated tests cover requests and contact visibility, duplicate prevention, swiping versus scrolling, filtering, catalog selection, profile/project persistence, storage recovery, reset, and dialog focus. The production bundle is emitted to `build/`.
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+The optional browser check uses an installed Chrome with the DevTools protocol and starts a temporary local server. On Windows it defaults to `C:/Program Files/Google/Chrome/Application/chrome.exe`; set `CHROME_PATH` to use another installed Chrome/Chromium executable. It exercises desktop and mobile flows and saves screenshots in ignored `.cache/`. The browser and temporary server are stopped when the check finishes. No extra browser dependency or download is required.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## Implementation
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+- `src/data/`: Shared game catalog, role/engine options, fictional developers, initial profile, and requests.
+- `src/state/`: Reducer, discovery filtering, safe URL handling, and validated versioned persistence.
+- `src/components/`: Swipe cards, SVG artwork, filters, searchable picker, accessible dialogs, requests, and profile editor.
+- `src/styles.css`: Responsive dark studio styling; desktop sidebar and mobile bottom navigation.
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+No public API is defined. Request records contain an ID, sender, recipient, pitch, status (`pending`, `accepted`, or `declined`), and timestamp. A real multi-user version would need authentication, server-side storage, authorization, and actual request delivery.
