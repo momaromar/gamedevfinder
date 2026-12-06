@@ -1,6 +1,7 @@
 import React from 'react';
 
 const paths = {
+  logout: <><path d="M9 3H4v18h5M14 8l5 4-5 4M8 12h11" /></>,
   discover: <><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" /><circle cx="12" cy="12" r="9" /></>,
   spark: <><path d="m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7L12 3Z" /></>,
   requests: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m3 7 9 6 9-6" /></>,

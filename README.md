@@ -1,50 +1,37 @@
 # GameDevFinder
 
-A local React prototype for finding game-development collaborators. Browse fictional developer portfolios, pass or send a project pitch, and reveal contact details when a request is accepted.
+A React app for game developers to find collaborators through portfolios, game preferences, swipes, and project pitches. Authentication and persistent data use Supabase.
 
-## Run locally
+**Start with [SUPABASE_SETUP.md](SUPABASE_SETUP.md).** It includes the SQL migration, Auth/SMTP/redirect settings, environment configuration, deployment instructions, and a two-account verification walkthrough.
 
-Requirements: Node.js 18 or newer and npm. This workspace already includes dependencies.
-
-```sh
-npm install
+```powershell
+Copy-Item .env.example .env.local
+# Fill in your Supabase Project URL and publishable key.
+npm ci
 npm start
 ```
 
-Open the local URL printed by Create React App, normally http://localhost:3000. The project retains its existing React / Create React App setup.
+Node.js 22+ is required. With no Supabase configuration, the app displays a setup screen. New projects start empty; there are no seeded developers, portfolios, requests, or fake images. The 150 predefined game types remain available.
 
-## Explore the demo
+Members can save and publish a profile, maintain up to 20 portfolio projects, filter and pass developers, send pitches, and accept/decline incoming requests. Accepted collaborators can access contact details; Postgres Row Level Security enforces this at the database. Project artwork uses real HTTPS image URLs, with no upload requirement. The app refreshes on focus, every 30 seconds while visible, and on demand.
 
-- **Discover:** Browse 16 fictional developers. Use the buttons or drag a card horizontally (touch and mouse supported). A right swipe opens a required pitch; cancelling leaves the developer in the deck. Vertical gestures scroll the page.
-- **Filters:** Combine developer roles, engines, and genres the developer wants to make. Choices within a group use OR; different groups use AND. Filters are in a sidebar on desktop and a drawer on smaller screens.
-- **Requests:** Received requests can be accepted or declined. Accepting moves a developer to Connections and reveals example email, Discord, and portfolio details. Sent requests stay pending; there are no simulated automatic replies. One pending or decided request per developer is allowed until the demo is reset.
-- **My Profile:** Edit your skills, availability, interests, contacts, and portfolio. Past and future game types are independent. Project edits are drafts until **Save profile** is selected. Profiles with no completed projects are welcome.
-- **Game catalog:** 150 predefined choices across genres/subgenres, gameplay/player modes, visual styles, perspectives, and platforms. The searchable picker supports common aliases, categories, removable selections, and Apply/Cancel.
-- **Reset demo:** Available in desktop navigation and mobile bottom navigation. Confirmation restores the original fictional profiles, requests, filters, and passes.
+## Validation
 
-This is a single-browser prototype. There are no accounts, backend, real invitations, messages, uploads, or payments. All people, games, and contact details are fictional; contact URLs use `example.com`. Incoming requests and an accepted connection are seeded so the complete flow can be explored.
-
-Profile edits, decisions, requests, and filters persist under the versioned local-storage key `gamedevfinder:v1`. Invalid saves restore a fresh demo with a notice. When storage is blocked or full, the app remains usable for the current session and displays a warning. Contact visibility is a demo UI rule, not server-side access control.
-
-Illustrated project landscapes and icons are bundled SVG components. Google Fonts provides optional typography; system fonts work if offline. Dialogs support keyboard focus trapping/restoration and Escape, and animations honor reduced-motion preferences.
-
-## Checks
-
-```sh
-npm test -- --watchAll=false --runInBand
+```powershell
+npm run test:ci
+npm run test:db
 npm run build
-node tools/browser-check.cjs
+npm run test:browser
 ```
 
-The automated tests cover requests and contact visibility, duplicate prevention, swiping versus scrolling, filtering, catalog selection, profile/project persistence, storage recovery, reset, and dialog focus. The production bundle is emitted to `build/`.
+Database tests run the actual migration in isolated PostgreSQL using PGlite. They never access a hosted project. Browser checks use installed Chrome (override with `CHROME_PATH`) and save screenshots in ignored `.cache/`. There are no production test fixtures or mock-data fallback paths.
 
-The optional browser check uses an installed Chrome with the DevTools protocol and starts a temporary local server. On Windows it defaults to `C:/Program Files/Google/Chrome/Application/chrome.exe`; set `CHROME_PATH` to use another installed Chrome/Chromium executable. It exercises desktop and mobile flows and saves screenshots in ignored `.cache/`. The browser and temporary server are stopped when the check finishes. No extra browser dependency or download is required.
+## Structure
 
-## Implementation
+- `src/lib/`: Supabase configuration, persistence adapter, and database-to-UI mapping.
+- `src/state/`: Authentication lifecycle, loading/errors, account isolation, filtering, and remote mutations.
+- `src/components/`: Sign-in/recovery, profile editor, projects, swipes, requests, catalog, and accessible dialogs.
+- `src/data/catalog.js`: Shared predefined game types, roles, and engines.
+- `supabase/migrations/`: Schema, grants, row policies, validation triggers, and atomic profile-save RPC.
 
-- `src/data/`: Shared game catalog, role/engine options, fictional developers, initial profile, and requests.
-- `src/state/`: Reducer, discovery filtering, safe URL handling, and validated versioned persistence.
-- `src/components/`: Swipe cards, SVG artwork, filters, searchable picker, accessible dialogs, requests, and profile editor.
-- `src/styles.css`: Responsive dark studio styling; desktop sidebar and mobile bottom navigation.
-
-No public API is defined. Request records contain an ID, sender, recipient, pitch, status (`pending`, `accepted`, or `declined`), and timestamp. A real multi-user version would need authentication, server-side storage, authorization, and actual request delivery.
+The frontend uses only a publishable/anon key. Never put secret/service-role keys in frontend environment variables. Existing browser demo data is discarded rather than uploaded to real accounts. Supabase manages its own browser authentication session; application records are stored in Postgres.

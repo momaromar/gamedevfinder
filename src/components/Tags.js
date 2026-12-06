@@ -8,5 +8,5 @@ export function Tags({ ids = [], limit, tone = '' }) {
 }
 
 export function Avatar({ person, size = '', className = '' }) {
-  return <span className={`avatar ${person.theme || 'space'} ${size} ${className}`} aria-hidden="true">{person.name.split(' ').filter(Boolean).slice(0, 2).map(word => word[0]).join('')}</span>;
+  return <span className={`avatar ${size} ${className}`} aria-hidden="true">{person.name.split(' ').filter(Boolean).slice(0, 2).map(word => word[0]).join('') || '•'}</span>;
 }

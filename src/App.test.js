@@ -1,199 +1,214 @@
-import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import React from 'react';
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App from './App';
-import { STORAGE_KEY } from './state/AppState';
+import { Application } from './App';
+import { AppProvider } from './state/AppState';
+import { createRepository, emptyFilters, emptyProfile } from './lib/repository';
 
-const saved = () => JSON.parse(localStorage.getItem(STORAGE_KEY));
+jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('./lib/repository', () => ({ ...jest.requireActual('./lib/repository'), createRepository: jest.fn() }));
+
+const account = { id: '00000000-0000-4000-8000-000000000001', user_metadata: { display_name: 'Account Owner' } };
+const otherId = '00000000-0000-4000-8000-000000000002';
+const incomingId = '00000000-0000-4000-8000-000000000003';
+const clone = value => JSON.parse(JSON.stringify(value));
+function workspace() {
+  const person = (id, name) => ({ ...emptyProfile({ id }), name, exists: true, isPublished: true, roles: ['Game designer'], wantTagIds: ['cozy'], contacts: null });
+  return {
+    profile: { ...emptyProfile(account), exists: true, isPublished: true, roles: ['Gameplay programmer'], wantTagIds: ['cozy'] },
+    developers: [person(otherId, 'Developer One'), person(incomingId, 'Developer Two')],
+    requests: [{ id: 'request-1', sender: incomingId, recipient: account.id, pitch: 'A test collaboration pitch.', status: 'pending' }],
+    filters: emptyFilters(), passes: [],
+  };
+}
+
+function harness({ signedIn = true, initial = workspace() } = {}) {
+  let data = clone(initial); let listener;
+  const session = signedIn ? { user: account } : null;
+  const client = { auth: {
+    getSession: jest.fn().mockResolvedValue({ data: { session } }),
+    onAuthStateChange: jest.fn(callback => { listener = callback; return { data: { subscription: { unsubscribe: jest.fn() } } }; }),
+    signInWithPassword: jest.fn().mockResolvedValue({ data: {}, error: null }),
+    signUp: jest.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    resetPasswordForEmail: jest.fn().mockResolvedValue({ error: null }),
+    updateUser: jest.fn().mockResolvedValue({ error: null }),
+    resend: jest.fn().mockResolvedValue({ error: null }),
+    signOut: jest.fn(async () => { listener('SIGNED_OUT', null); return { error: null }; }),
+  } };
+  const repo = {
+    load: jest.fn(async () => clone(data)),
+    saveProfile: jest.fn(async profile => { data.profile = { ...clone(profile), exists: true }; }),
+    saveFilters: jest.fn(async (id, filters) => { data.filters = clone(filters); }),
+    pass: jest.fn(async (id, target) => { data.passes.push(target); }),
+    revisit: jest.fn(async () => { data.passes = []; }),
+    send: jest.fn(async (sender, recipient, pitch) => { data.requests.push({ id: 'request-2', sender, recipient, pitch, status: 'pending' }); }),
+    respond: jest.fn(async (id, status) => {
+      data.requests.find(request => request.id === id).status = status;
+      if (status === 'accepted') data.developers.find(person => person.id === incomingId).contacts = { email: 'test-contact@example.org', discord: '', portfolio: '' };
+    }),
+  };
+  createRepository.mockReturnValue(repo);
+  return { client, repo, mount: () => render(<AppProvider client={client} configuration=""><Application /></AppProvider>), emit: (event, value) => act(() => listener(event, value)), data: () => data };
+}
+
 const navigate = name => userEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name }));
-beforeEach(() => localStorage.clear());
-afterEach(() => jest.restoreAllMocks());
+beforeEach(() => { jest.clearAllMocks(); localStorage.clear(); window.history.replaceState({}, '', '/'); });
 
-test('passes a developer, persists the pass, and revisits them', () => {
-  render(<App />);
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
-  userEvent.click(screen.getByRole('button', { name: 'Pass for now' }));
-  expect(screen.getByRole('heading', { name: 'Leo Martínez' })).toBeInTheDocument();
-  expect(saved().passes).toEqual(['maya']);
-  userEvent.click(screen.getByRole('button', { name: /Revisit passed profiles/ }));
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
+test('missing configuration renders instructions without fake developers', () => {
+  render(<AppProvider client={null} configuration="Configure Supabase first."><Application /></AppProvider>);
+  expect(screen.getByRole('heading', { name: 'Connect GameDevFinder' })).toBeInTheDocument();
+  expect(screen.queryByRole('article')).not.toBeInTheDocument();
 });
 
-test('cancels a pitch without moving the deck and sends a pending request', () => {
-  render(<App />);
-  const openPitch = () => userEvent.click(screen.getByRole('button', { name: 'Let’s collaborate' }));
-  openPitch();
-  expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled();
-  userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
-  openPitch();
-  fireEvent.change(screen.getByLabelText('Your collaboration pitch'), { target: { value: '   ' } });
-  expect(screen.getByRole('button', { name: 'Send request' })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Your collaboration pitch'), { target: { value: 'Let’s build a cozy forest game.' } });
-  userEvent.click(screen.getByRole('button', { name: 'Send request' }));
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Leo Martínez' })).toBeInTheDocument();
-  expect(saved().requests[0]).toMatchObject({ recipient: 'maya', status: 'pending', pitch: 'Let’s build a cozy forest game.' });
-  navigate(/Requests/);
-  userEvent.click(screen.getByRole('tab', { name: /Sent/ }));
-  expect(screen.getByText('Let’s build a cozy forest game.')).toBeInTheDocument();
-  expect(screen.queryByText('maya@example.com')).not.toBeInTheDocument();
-  userEvent.click(screen.getByRole('button', { name: 'View full profile' }));
-  expect(screen.getByText('Contact details are shared after a request is accepted.')).toBeInTheDocument();
-  expect(screen.queryByText('maya@example.com')).not.toBeInTheDocument();
+test('email registration requests confirmation and supports resending', async () => {
+  const test = harness({ signedIn: false }); test.mount();
+  await screen.findByRole('button', { name: 'Sign in' });
+  userEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+  fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'New Member' } });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.org' } });
+  fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'secure-password' } });
+  userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+  await screen.findByText(/Check your email to confirm/);
+  expect(test.client.auth.signUp).toHaveBeenCalledWith(expect.objectContaining({ email: 'new@example.org', options: { data: { display_name: 'New Member' }, emailRedirectTo: 'http://localhost/' } }));
+  userEvent.click(screen.getByRole('button', { name: 'Resend confirmation email' }));
+  await waitFor(() => expect(test.client.auth.resend).toHaveBeenCalled());
 });
 
-test('accepts incoming requests to reveal contacts and keeps declined contacts hidden', () => {
-  render(<App />);
-  navigate(/Requests/);
-  expect(screen.queryByText('amara@example.com')).not.toBeInTheDocument();
-  const amara = screen.getByRole('button', { name: 'Amara Okafor' }).closest('article');
-  userEvent.click(within(amara).getByRole('button', { name: 'Accept request' }));
-  expect(screen.getByRole('tab', { name: /Connections/ })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByRole('link', { name: 'amara@example.com' })).toBeInTheDocument();
-  expect(screen.getByText('amara_demo')).toBeInTheDocument();
-  userEvent.click(screen.getByRole('tab', { name: /Received/ }));
-  const jin = screen.getByRole('button', { name: 'Jin Park' }).closest('article');
-  userEvent.click(within(jin).getByRole('button', { name: 'Decline' }));
-  expect(within(jin).getByText('Declined')).toBeInTheDocument();
-  expect(screen.queryByText('jin@example.com')).not.toBeInTheDocument();
-  expect(saved().requests.find(r => r.sender === 'jin').status).toBe('declined');
+test('login errors are visible and forgotten passwords use the recovery redirect', async () => {
+  const test = harness({ signedIn: false });
+  test.client.auth.signInWithPassword.mockResolvedValue({ error: { message: 'Invalid login credentials' } });
+  test.mount(); await screen.findByRole('button', { name: 'Sign in' });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'member@example.org' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } });
+  userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Invalid login credentials');
+  userEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
+  userEvent.click(screen.getByRole('button', { name: 'Send reset link' }));
+  await screen.findByText(/a password reset link is on its way/);
+  expect(test.client.auth.resetPasswordForEmail).toHaveBeenCalledWith('member@example.org', { redirectTo: 'http://localhost/?mode=recovery' });
 });
 
-test('combines roles, engines, and genres, then clears an empty result', () => {
-  render(<App />);
-  userEvent.click(within(screen.getByRole('group', { name: 'Filter developer roles' })).getByRole('button', { name: 'Gameplay programmer' }));
-  userEvent.click(within(screen.getByRole('group', { name: 'Filter game engines' })).getByRole('button', { name: 'Godot' }));
-  userEvent.click(screen.getByRole('button', { name: 'Choose game genres' }));
-  userEvent.click(screen.getByRole('checkbox', { name: 'Horror', exact: true }));
-  userEvent.click(screen.getByRole('button', { name: /Apply selections/ }));
-  expect(screen.getByRole('heading', { name: 'Your people are still out there.' })).toBeInTheDocument();
-  expect(saved().filters).toEqual({ roles: ['Gameplay programmer'], engines: ['Godot'], genreIds: ['horror'] });
-  userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
+test('password recovery survives a reload and submits a new password', async () => {
+  window.history.replaceState({}, '', '/?mode=recovery');
+  const test = harness(); test.mount();
+  await screen.findByRole('heading', { name: 'Choose a new password' });
+  fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: 'a-new-password' } });
+  fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'a-new-password' } });
+  userEvent.click(screen.getByRole('button', { name: 'Update password' }));
+  await waitFor(() => expect(test.client.auth.updateUser).toHaveBeenCalledWith({ password: 'a-new-password' }));
+  await waitFor(() => expect(window.location.search).toBe(''));
 });
 
-test('searches catalog aliases and categories, applies future tags independently, and cancels past edits', () => {
-  render(<App />);
-  navigate('My Profile');
-  userEvent.click(screen.getByRole('button', { name: 'Edit future game types' }));
-  const search = screen.getByRole('textbox', { name: 'Search game types' });
-  fireEvent.change(search, { target: { value: 'rpg' } });
-  expect(screen.getByRole('checkbox', { name: 'Role-playing' })).toBeInTheDocument();
-  userEvent.click(screen.getByRole('checkbox', { name: 'Role-playing' }));
-  fireEvent.change(search, { target: { value: '' } });
-  userEvent.click(screen.getByRole('button', { name: 'Visual styles', exact: true }));
-  expect(screen.queryByRole('checkbox', { name: 'Role-playing' })).not.toBeInTheDocument();
-  userEvent.click(screen.getByRole('checkbox', { name: 'Watercolor' }));
-  userEvent.click(screen.getByRole('button', { name: /Apply selections/ }));
-  userEvent.click(screen.getByRole('button', { name: 'Edit past game types' }));
-  userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
-  userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
-  expect(saved().profile.wantTagIds).toEqual(expect.arrayContaining(['role-playing', 'watercolor', 'cozy']));
-  expect(saved().profile.madeTagIds).toEqual(['platformer', 'pixel-art', 'single-player']);
-});
-
-test('persists edited profiles and portfolio projects across remounts', () => {
-  const app = render(<App />);
-  navigate('My Profile');
-  fireEvent.change(screen.getByLabelText('Name', { exact: true }), { target: { value: 'Avery Test' } });
-  userEvent.click(screen.getByRole('button', { name: 'Add project' }));
-  fireEvent.change(screen.getByLabelText('Project title'), { target: { value: 'Test Garden' } });
-  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'A tiny gardening prototype.' } });
-  userEvent.click(screen.getByRole('button', { name: 'Choose project game types' }));
-  userEvent.click(screen.getByRole('checkbox', { name: 'Farming simulation' }));
-  userEvent.click(screen.getByRole('button', { name: /Apply selections/ }));
-  userEvent.click(screen.getByRole('button', { name: 'Save project' }));
-  expect(saved().profile.projects).toHaveLength(1);
-  userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
-  expect(saved().profile.projects).toHaveLength(2);
-  app.unmount(); render(<App />); navigate('My Profile');
-  expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('Avery Test');
-  expect(screen.getByRole('heading', { name: 'Test Garden' })).toBeInTheDocument();
-  userEvent.click(screen.getByRole('button', { name: 'Edit Test Garden' }));
-  fireEvent.change(screen.getByLabelText('Project title'), { target: { value: 'Garden 2' } });
-  userEvent.click(screen.getByRole('button', { name: 'Save project' }));
-  userEvent.click(screen.getByRole('button', { name: 'Remove Small Steps' }));
-  userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
-  expect(saved().profile.projects).toHaveLength(1);
-  expect(saved().profile.projects[0]).toMatchObject({ title: 'Garden 2', tagIds: ['farming-simulation'] });
-  userEvent.click(screen.getByRole('button', { name: 'Remove Garden 2' }));
-  userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
-  expect(saved().profile.projects).toEqual([]);
+test('first-time members get a blank profile and database failures never become fake content', async () => {
+  const initial = workspace(); initial.profile = emptyProfile(account); initial.developers = []; initial.requests = [];
+  const test = harness({ initial }); test.repo.load.mockRejectedValueOnce({ code: '42P01' }); test.mount();
+  expect(await screen.findByRole('heading', { name: 'Couldn’t load your workspace.' })).toBeInTheDocument();
+  expect(screen.queryByLabelText('Name', { exact: true })).not.toBeInTheDocument();
+  userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByLabelText('Name', { exact: true })).toHaveValue('Account Owner');
   expect(screen.getByText('No games yet? You’re still in the right place.')).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: /Show my profile/ })).not.toBeChecked();
 });
 
-test('recovers malformed storage and resets changed demo data after confirmation', () => {
-  localStorage.setItem(STORAGE_KEY, '{broken');
-  render(<App />);
-  expect(screen.getByRole('alert')).toHaveTextContent('A fresh demo has been restored');
-  userEvent.click(screen.getByRole('button', { name: 'Pass for now' }));
-  userEvent.click(screen.getAllByRole('button', { name: 'Reset demo', exact: true })[0]);
-  userEvent.click(screen.getByRole('button', { name: 'Keep exploring' }));
-  expect(saved().passes).toEqual(['maya']);
-  userEvent.click(screen.getAllByRole('button', { name: 'Reset demo', exact: true })[0]);
-  userEvent.click(screen.getByRole('button', { name: 'Reset demo data' }));
-  expect(saved().passes).toEqual([]);
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
+test('failed requests stay visible and do not advance the deck; successful requests remain pending', async () => {
+  const test = harness(); test.repo.send.mockRejectedValueOnce(new Error('Network request failed')); test.mount();
+  await screen.findByRole('heading', { name: 'Developer One' });
+  userEvent.click(screen.getByRole('button', { name: 'Let’s collaborate' }));
+  fireEvent.change(screen.getByLabelText('Your collaboration pitch'), { target: { value: 'A real collaboration pitch.' } });
+  userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+  const dialog = screen.getByRole('dialog');
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('Could not reach Supabase'));
+  expect(screen.getByRole('heading', { name: 'Developer One' })).toBeInTheDocument();
+  userEvent.click(screen.getByRole('button', { name: 'Send request' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  navigate(/Requests/); userEvent.click(screen.getByRole('tab', { name: /Sent/ }));
+  expect(screen.getByText('A real collaboration pitch.')).toBeInTheDocument();
+  expect(screen.getByText('Awaiting a response')).toBeInTheDocument();
+  expect(test.repo.send).toHaveBeenCalledWith(account.id, otherId, 'A real collaboration pitch.');
 });
 
-test('keeps the app usable when browser storage fails', () => {
-  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
-  render(<App />);
-  expect(screen.getByRole('alert')).toHaveTextContent('Changes will last for this session only');
-  userEvent.click(screen.getByRole('button', { name: 'Pass for now' }));
-  expect(screen.getByRole('heading', { name: 'Leo Martínez' })).toBeInTheDocument();
-});
-
-test('offers manual copying when the clipboard is unavailable', async () => {
-  const original = navigator.clipboard;
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn().mockRejectedValue(new Error('Unavailable')) } });
-  render(<App />);
+test('contacts are absent until an incoming request is accepted', async () => {
+  const test = harness(); test.mount(); await screen.findByRole('heading', { name: 'Developer One' });
   navigate(/Requests/);
-  userEvent.click(screen.getByRole('tab', { name: /Connections/ }));
-  userEvent.click(screen.getByRole('button', { name: "Copy Priya Shah's email" }));
-  await waitFor(() => expect(screen.getByLabelText(/Clipboard unavailable/)).toHaveValue('priya@example.com'));
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: original });
+  expect(screen.queryByText('test-contact@example.org')).not.toBeInTheDocument();
+  userEvent.click(screen.getByRole('button', { name: 'Accept request' }));
+  expect(await screen.findByRole('link', { name: 'test-contact@example.org' })).toBeInTheDocument();
+  expect(test.repo.respond).toHaveBeenCalledWith('request-1', 'accepted');
 });
 
-test('recovers from structurally invalid saves rather than rendering broken profiles', () => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, profile: { name: 'Missing fields' } }));
-  render(<App />);
-  expect(screen.getByRole('alert')).toHaveTextContent('A fresh demo has been restored');
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
+test('cancelling a pitch keeps the card and sends nothing', async () => {
+  const test = harness(); test.mount(); await screen.findByRole('heading', { name: 'Developer One' });
+  const collaborate = screen.getByRole('button', { name: 'Let’s collaborate' });
+  userEvent.click(collaborate);
+  const pitch = screen.getByRole('textbox', { name: 'Your collaboration pitch' });
+  expect(pitch).toHaveFocus();
+  fireEvent.change(pitch, { target: { value: 'An unsent idea.' } });
+  userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(test.repo.send).not.toHaveBeenCalled();
+  expect(screen.getByRole('heading', { name: 'Developer One' })).toBeInTheDocument();
+  expect(collaborate).toHaveFocus();
 });
 
-test('traps focus in dialogs and restores it on Escape', () => {
-  render(<App />);
-  const trigger = screen.getByRole('button', { name: 'Let’s collaborate' });
-  userEvent.click(trigger);
-  expect(screen.getByLabelText('Your collaboration pitch')).toHaveFocus();
-  const close = screen.getByRole('button', { name: /Close A great game/ });
-  close.focus();
-  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
-  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
-  fireEvent.keyDown(document.activeElement, { key: 'Escape' });
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(trigger).toHaveFocus();
+test('declining keeps contacts private', async () => {
+  const test = harness(); test.mount(); await screen.findByRole('heading', { name: 'Developer One' }); navigate(/Requests/);
+  userEvent.click(screen.getByRole('button', { name: 'Decline' }));
+  expect(await screen.findByText('Declined')).toBeInTheDocument();
+  expect(screen.queryByText('test-contact@example.org')).not.toBeInTheDocument();
 });
 
-test('handles horizontal swipes without treating vertical scrolling as a pass', () => {
-  const NativePointerEvent = window.PointerEvent;
-  window.PointerEvent = MouseEvent;
-  render(<App />);
-  const card = screen.getByRole('article', { name: /Maya Chen/ });
-  fireEvent.pointerDown(card, { button: 0, clientX: 200, clientY: 100 });
-  fireEvent.pointerMove(card, { clientX: 205, clientY: 200 });
-  fireEvent.pointerUp(card, { clientX: 40, clientY: 250 });
-  expect(screen.getByRole('heading', { name: 'Maya Chen' })).toBeInTheDocument();
-  fireEvent.pointerDown(card, { button: 0, clientX: 200, clientY: 100 });
-  fireEvent.pointerMove(card, { clientX: 50, clientY: 105 });
-  fireEvent.pointerUp(card, { clientX: 50, clientY: 105 });
-  expect(screen.getByRole('heading', { name: 'Leo Martínez' })).toBeInTheDocument();
-  const next = screen.getByRole('article', { name: /Leo Martínez/ });
-  fireEvent.pointerDown(next, { button: 0, clientX: 100, clientY: 100 });
-  fireEvent.pointerMove(next, { clientX: 260, clientY: 100 });
-  fireEvent.pointerUp(next, { clientX: 260, clientY: 100 });
-  expect(screen.getByRole('dialog', { name: 'A great game starts with hello.' })).toBeInTheDocument();
-  window.PointerEvent = NativePointerEvent;
+test('profile and real portfolio edits save remotely; tags remain independent', async () => {
+  const test = harness(); const view = test.mount(); await screen.findByRole('heading', { name: 'Developer One' }); navigate('My Profile');
+  fireEvent.change(screen.getByLabelText('Name', { exact: true }), { target: { value: 'Edited Member' } });
+  userEvent.click(screen.getByRole('button', { name: 'Edit past game types' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search game types' }), { target: { value: 'rpg' } });
+  userEvent.click(screen.getByRole('checkbox', { name: 'Role-playing' }));
+  userEvent.click(screen.getByRole('button', { name: /Apply selections/ }));
+  userEvent.click(screen.getByRole('button', { name: 'Add project' }));
+  fireEvent.change(screen.getByLabelText('Project title'), { target: { value: 'My Project' } });
+  fireEvent.change(screen.getByLabelText(/Artwork URL/), { target: { value: 'https://images.example.org/game.png' } });
+  userEvent.click(screen.getByRole('button', { name: 'Save project' }));
+  expect(test.repo.saveProfile).not.toHaveBeenCalled();
+  userEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+  await waitFor(() => expect(test.repo.saveProfile).toHaveBeenCalled());
+  expect(test.data().profile).toMatchObject({ name: 'Edited Member', madeTagIds: ['role-playing'], wantTagIds: ['cozy'], projects: [expect.objectContaining({ title: 'My Project', imageUrl: 'https://images.example.org/game.png' })] });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save profile' })).not.toBeDisabled());
+  view.unmount(); test.mount();
+  await screen.findByRole('heading', { name: 'Developer One' }); navigate('My Profile');
+  expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('Edited Member');
+  expect(screen.getByRole('heading', { name: 'My Project' })).toBeInTheDocument();
+}, 15000);
+
+test('passes and filters persist to the current account and sign-out removes member UI', async () => {
+  localStorage.setItem('gamedevfinder:v1', JSON.stringify({ profile: { name: 'Old Demo' } }));
+  const test = harness(); test.mount(); await screen.findByRole('heading', { name: 'Developer One' });
+  expect(localStorage.getItem('gamedevfinder:v1')).toBeNull();
+  userEvent.click(screen.getByRole('button', { name: 'Pass for now' }));
+  await screen.findByRole('heading', { name: 'No new developers to discover yet.' });
+  userEvent.click(screen.getByRole('button', { name: 'Revisit passed profiles' }));
+  await screen.findByRole('heading', { name: 'Developer One' });
+  userEvent.click(within(screen.getByRole('group', { name: 'Filter developer roles' })).getByRole('button', { name: 'Technical artist' }));
+  await waitFor(() => expect(test.repo.saveFilters).toHaveBeenCalledWith(account.id, expect.objectContaining({ roles: ['Technical artist'] })));
+  userEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0]);
+  await screen.findByRole('button', { name: 'Sign in' });
+  expect(screen.queryByRole('navigation', { name: 'Main navigation' })).not.toBeInTheDocument();
+});
+
+test('a stale account load cannot reveal the previous member after sign-out', async () => {
+  const test = harness(); let finish;
+  test.repo.load.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  test.mount(); await waitFor(() => expect(test.repo.load).toHaveBeenCalled());
+  test.emit('SIGNED_OUT', null);
+  await screen.findByRole('button', { name: 'Sign in' });
+  await act(async () => finish(workspace()));
+  expect(screen.queryByRole('heading', { name: 'Developer One' })).not.toBeInTheDocument();
+});
+
+test('a late initial session lookup cannot override a newer sign-out event', async () => {
+  const test = harness(); let finish;
+  test.client.auth.getSession.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  test.mount(); test.emit('SIGNED_OUT', null);
+  await screen.findByRole('button', { name: 'Sign in' });
+  await act(async () => finish({ data: { session: { user: account } } }));
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  expect(test.repo.load).not.toHaveBeenCalled();
 });

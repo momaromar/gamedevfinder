@@ -1,12 +1,12 @@
-/* Local browser QA using the installed Chrome and its DevTools protocol.
-   No browser package, browser download, or running service is required. */
+/* Read-only smoke checks of the production bundle in installed Chrome.
+   This never signs in, sends emails, or writes to a Supabase project. */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const build = path.join(root, 'build');
+const build = path.resolve(root, process.env.BROWSER_BUILD_PATH || 'build');
 const artifacts = path.join(root, '.cache');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
@@ -27,15 +27,9 @@ async function main() {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  let chrome;
+  let chrome; let socket;
   try {
     chrome = spawn(executable, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--remote-debugging-port=0', `--user-data-dir=${path.join(artifacts, 'chrome-qa')}`, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-  } catch (error) {
-    await new Promise(resolve => server.close(resolve));
-    throw error;
-  }
-  let socket;
-  try {
     const browserAddress = await new Promise((resolve, reject) => {
       let stderr = '';
       const timer = setTimeout(() => reject(new Error('Chrome debugging startup timed out. ' + stderr.slice(-800))), 20000);
@@ -58,69 +52,45 @@ async function main() {
     const click = text => evaluate(`(() => {const b = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === ${JSON.stringify(text)}); if(!b) throw new Error('Button not found: ' + ${JSON.stringify(text)}); b.focus(); b.click(); return true;})()`);
     const screenshot = async name => { await sleep(250); const { data } = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); fs.writeFileSync(path.join(artifacts, name), Buffer.from(data, 'base64')); };
     await cdp('Page.enable'); await cdp('Runtime.enable');
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1160, deviceScaleFactor: 1, mobile: false });
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: origin });
-    await until(`document.querySelector('.developer-card h2')?.textContent === 'Maya Chen'`);
+    await until(`!!document.querySelector('.auth-card h1')`);
     await evaluate('document.fonts.ready');
-    await screenshot('qa-desktop.png');
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Desktop should not overflow horizontally');
-    await click('Let’s collaborate');
-    await until(`!!document.querySelector('[role="dialog"] textarea')`);
-    assert.equal(await evaluate(`document.activeElement.tagName`), 'TEXTAREA');
-    await cdp('Input.insertText', { text: 'Let’s make a cozy adventure together.' });
-    await click('Send request');
-    await until(`document.querySelector('.developer-card h2')?.textContent === 'Leo Martínez'`);
-    await evaluate(`document.querySelector('.main-nav button:nth-child(2)').click()`);
-    await until(`!!document.querySelector('.request-list')`);
-    await evaluate(`document.querySelector('.request-actions .primary').click()`);
-    await until(`document.body.textContent.includes('amara@example.com')`);
-    await screenshot('qa-connections.png');
-    assert.equal(await evaluate(`JSON.parse(localStorage.getItem('gamedevfinder:v1')).requests.find(r => r.recipient === 'maya').status`), 'pending');
-    console.log('PASS desktop: render, pitch, request persistence, acceptance, contact reveal, no horizontal overflow');
-
+    const configured = await evaluate(`document.querySelector('.auth-card h1').textContent !== 'Connect GameDevFinder'`);
+    const mode = configured ? 'auth' : 'setup';
+    assert.equal(await evaluate(`document.querySelectorAll('.developer-card, .request-card').length`), 0, 'No fictional or unauthenticated member data');
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Desktop should not overflow');
+    await screenshot(`qa-${mode}-desktop.png`);
+    if (configured) {
+      await click('Create an account');
+      await until(`!!document.querySelector('input[autocomplete="name"]')`);
+      assert.equal(await evaluate(`document.querySelector('input[autocomplete="new-password"]').minLength`), 8);
+      await click('Back to sign in');
+      await click('Forgot password?');
+      assert.equal(await evaluate(`document.querySelectorAll('input[type="password"]').length`), 0);
+      await click('Back to sign in');
+      await evaluate(`document.querySelector('input[type="email"]').focus()`);
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      assert.equal(await evaluate('document.activeElement.type'), 'password', 'Keyboard navigation follows form order');
+    } else {
+      assert.equal(await evaluate(`document.body.textContent.includes('SUPABASE_SETUP.md')`), true);
+      assert.equal(await evaluate(`document.body.textContent.includes('.env.local')`), true);
+    }
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-    await evaluate(`localStorage.clear(); location.reload()`);
-    await until(`document.querySelector('.developer-card h2')?.textContent === 'Maya Chen'`);
-    await screenshot('qa-mobile.png');
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Mobile should not overflow horizontally');
-    await click('Filters');
-    await until(`!!document.querySelector('.filter-drawer')`);
-    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.filter-drawer')).position`), 'absolute');
-    await evaluate(`document.querySelector('.filter-drawer .modal-footer button').click()`);
-    await evaluate(`document.querySelector('.developer-card').scrollIntoView({block:'start'})`);
-    await sleep(500);
-    let rect = await evaluate(`(() => {const r=document.querySelector('.card-art').getBoundingClientRect();return {x:r.x+100,y:r.y+100}})()`);
-    await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rect.x, y: rect.y }] });
-    for (let i = 1; i <= 6; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: rect.x + i * 24, y: rect.y }] });
-    await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await until(`!!document.querySelector('[role="dialog"] textarea')`);
-    await click('Cancel');
-    assert.equal(await evaluate(`document.querySelector('.developer-card h2').textContent`), 'Maya Chen');
-    await evaluate(`document.querySelector('.developer-card').scrollIntoView({block:'start'})`);
-    await sleep(400);
-    rect = await evaluate(`(() => {const r=document.querySelector('.card-art').getBoundingClientRect();return {x:r.x+150,y:r.y+140}})()`);
-    await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rect.x, y: rect.y }] });
-    for (let i = 1; i <= 6; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: rect.x, y: rect.y - i * 15 }] });
-    await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    assert.equal(await evaluate(`document.querySelector('.developer-card h2').textContent`), 'Maya Chen', 'Vertical touch gestures must not swipe');
-    await click('My Profile');
-    await until(`!!document.querySelector('.profile-page')`);
-    await click('Edit future game types');
-    await until(`!!document.querySelector('.tag-picker')`);
-    await screenshot('qa-mobile-catalog.png');
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
-    assert.equal(await evaluate(`document.querySelectorAll('.catalog-option').length >= 120`), true);
-    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await until(`!document.querySelector('[role="dialog"]')`);
-    assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Edit future game types');
+    await screenshot(`qa-${mode}-mobile.png`);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, 'Mobile should not overflow');
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    assert.equal(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`), true);
     assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
-    console.log('PASS mobile: navigation, filters drawer, touch swipe, vertical scroll, catalog, focus restoration, no horizontal overflow');
+    console.log(`PASS ${mode}: desktop/mobile render, no runtime exceptions, no member data, no horizontal overflow${configured ? ', sign-up/recovery navigation, keyboard navigation' : ', configuration instructions'}`);
     console.log(`Screenshots: ${artifacts}`);
+    console.log('Hosted authentication, email delivery, and authenticated browser flows require the two-account check in SUPABASE_SETUP.md.');
     await cdp('Browser.close').catch(() => {});
   } finally {
     socket?.close();
-    chrome.kill();
+    chrome?.kill();
     await new Promise(resolve => server.close(resolve));
   }
 }

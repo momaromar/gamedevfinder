@@ -1656,7 +1656,7 @@ input[type=checkbox] {
 .profile-banner>div:not(.profile-banner-pattern),.profile-banner>span {
   position: relative;
 }
-.demo-label {
+.profile-status {
   margin-left: auto;
   font-size: .65rem;
   letter-spacing: 1.5px;
@@ -2068,7 +2068,7 @@ input[type=checkbox] {
   .profile-banner {
     padding: 23px;
   }
-  .demo-label {
+  .profile-status {
     display: none;
   }
   .editor-section {
@@ -2267,6 +2267,44 @@ input[type=checkbox] {
     bottom: calc(166px + env(safe-area-inset-bottom));
   }
 }
+.auth-layout {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
+  background: radial-gradient(ellipse at 25% 10%, #30213f99, transparent 65%), #101015;
+}
+.auth-card {
+  width: min(100%, 480px);
+  padding: 34px;
+  background: #1a1821;
+  border: 1px solid #4e3c5f;
+  border-radius: 18px;
+  box-shadow: 0 24px 80px #0004;
+}
+.auth-card .brand-mark { width: 48px; height: 48px; margin-bottom: 25px; }
+.auth-card h1 { font-size: 1.8rem; line-height: 1.25; letter-spacing: -.8px; margin-bottom: 16px; }
+.auth-card p { font-size: 1rem; }
+.auth-card code { font-size: .85rem; overflow-wrap: anywhere; }
+.auth-card li { line-height: 1.7; margin: 12px 0; color: #c5b8d3; }
+.auth-card ol { padding-left: 22px; }
+.auth-submit { width: 100%; margin-top: 8px; }
+.auth-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.auth-message { background: #87a5b21a; color: #b8d9e5; padding: 14px; border-radius: 8px; }
+.auth-card > .text-button { margin: 16px 12px 0 0; }
+.loading-screen { min-height: 100dvh; display: grid; place-items: center; color: #d3b6ed; }
+.profile-fields { padding: 0; border: 0; margin: 0; min-width: 0; }
+.publish-toggle { display: flex; align-items: flex-start; gap: 13px; cursor: pointer; }
+.publish-toggle input { margin-top: 4px; width: 18px; height: 18px; flex-shrink: 0; }
+.publish-toggle small { display: block; color: #b8a9ca; font-size: .875rem; line-height: 1.65; margin-top: 9px; }
+.publication-notice { padding: 16px 20px; margin-bottom: 25px; border: 1px solid #5c4177; border-radius: 10px; background: #ab7be711; display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; font-size: .875rem; }
+.project-image { object-fit: cover; }
+.project-image-empty { display: flex; align-items: center; justify-content: center; gap: 12px; background: #23202c; color: #a897bc; min-height: 120px; font-size: .875rem; }
+.profile-cover { height: 225px; }
+.card-art .project-image-empty { align-items: flex-start; padding-top: 80px; }
+.community-panel > svg { color: #bba0e5; margin-bottom: 15px; }
+.profile-banner strong, .developer-title h2 { overflow-wrap: anywhere; }
+@media(max-width:420px) { .auth-card { padding: 26px 22px; } .auth-card h1 { font-size: 1.6rem; } .profile-cover { height: 180px; } }
 @media(prefers-reduced-motion:reduce) {
   html {
     scroll-behavior: auto;
